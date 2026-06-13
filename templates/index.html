@@ -1,95 +1,106 @@
 <!DOCTYPE html>
 <html lang="es">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Página de Inicio</title>
-    <style>
-        body {
-            font-family: 'Poppins', sans-serif;
-            margin: 0;
-            padding: 0;
-            background-color: #f0f2f5;
-            text-align: center;
-        }
-
-        header {
-            background-color: #4A90E2;
-            color: white;
-            padding: 20px;
-            font-size: 28px;
-            font-weight: bold;
-        }
-
-        .content {
-            padding: 50px 20px;
-        }
-
-        .container {
-            max-width: 500px;
-            margin: auto;
-            background: white;
-            padding: 30px;
-            border-radius: 10px;
-            box-shadow: 0 4px 10px rgba(0, 0, 0, 0.1);
-        }
-
-        h1 {
-            color: #333;
-        }
-
-        p {
-            color: #555;
-            font-size: 18px;
-        }
-
-        .buttons a {
-            display: inline-block;
-            margin: 10px;
-            padding: 12px 20px;
-            text-decoration: none;
-            font-size: 18px;
-            font-weight: bold;
-            border-radius: 5px;
-            transition: background 0.3s ease;
-        }
-
-        .btn-primary {
-            background-color: #4A90E2;
-            color: white;
-        }
-
-        .btn-primary:hover {
-            background-color: #357ABD;
-        }
-
-        .btn-secondary {
-            background-color: #f44336;
-            color: white;
-        }
-
-        .btn-secondary:hover {
-            background-color: #d32f2f;
-        }
-    </style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agenda &amp; To-Do</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/styles.css') }}" />
+  <!-- FullCalendar servido localmente (sin CDN): bundle + locale español -->
+  <script src="{{ url_for('static', filename='vendor/fullcalendar/index.global.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='vendor/fullcalendar/locales-es.global.min.js') }}"></script>
 </head>
 <body>
-    <header>
-        Bienvenido a Hybridge
-    </header>
-    <div class="content">
-        <div class="container">
-            <h1>¡Hola!</h1>
-            <p>Explora nuestra plataforma y descubre nuevas oportunidades.</p>
-            <div class="buttons">
-                {% if logged %}
-                <a href="usuario" class="btn-primary">Ver Perfil</a>
-                {% else %}
-                <a href="signup" class="btn-primary">Crear Cuenta</a>
-                <a href="login" class="btn-secondary">Iniciar Sesión</a>
-                {% endif %}
-            </div>
+  <header class="topbar">
+    <div class="brand">🗂️ <span>Agenda<em>&amp;</em>To-Do</span></div>
+    <nav class="tabs" id="tabs">
+      <button class="tab activo" data-tab="calendario">📅 Calendario</button>
+      <button class="tab" data-tab="todo">✅ To-Do</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- ===================== CALENDARIO ===================== -->
+    <section id="vista-calendario" class="vista activo">
+      <div class="barra-vista">
+        <p class="ayuda">
+          Arrastra un evento para moverlo · estira su borde para cambiar la duración ·
+          haz clic en él para <strong>editar, duplicar o eliminar</strong> ·
+          selecciona un hueco para crear uno nuevo.
+        </p>
+        <button class="btn btn-primario" id="btn-nuevo-evento">＋ Nuevo evento</button>
+      </div>
+      <div id="calendar"></div>
+    </section>
+
+    <!-- ===================== TO-DO LIST ===================== -->
+    <section id="vista-todo" class="vista">
+      <form id="form-tarea" class="form-tarea" autocomplete="off">
+        <input type="text" id="t-titulo" placeholder="Nueva tarea…" maxlength="150" required />
+        <input type="text" id="t-desc" placeholder="Descripción (opcional)" maxlength="255" />
+        <select id="t-estado" aria-label="Estado inicial">
+          <option value="pendiente">Pendiente</option>
+          <option value="en_proceso">En proceso</option>
+          <option value="realizada">Realizada</option>
+          <option value="cancelada">Cancelada</option>
+        </select>
+        <button type="submit" class="btn btn-primario">Agregar</button>
+      </form>
+
+      <div class="filtros" id="filtros-tarea"></div>
+      <div id="lista-tareas" class="lista-tareas"></div>
+      <p id="todo-vacio" class="vacio oculto">No hay tareas que mostrar.</p>
+    </section>
+  </main>
+
+  <!-- ===================== MODAL DE EVENTO ===================== -->
+  <div id="modal-evento" class="modal oculto" role="dialog" aria-modal="true" aria-labelledby="modal-titulo">
+    <div class="modal-fondo" data-cerrar></div>
+    <div class="modal-caja">
+      <header class="modal-cab">
+        <h3 id="modal-titulo">Nuevo evento</h3>
+        <button class="icono-btn" data-cerrar aria-label="Cerrar">✕</button>
+      </header>
+      <form id="form-evento" class="modal-cuerpo">
+        <input type="hidden" id="ev-id" />
+        <label>Título
+          <input type="text" id="ev-titulo" maxlength="150" required placeholder="Ej. Reunión de equipo" />
+        </label>
+        <label>Descripción
+          <textarea id="ev-desc" rows="2" maxlength="500" placeholder="Opcional"></textarea>
+        </label>
+        <div class="grid-2">
+          <label>Inicio<input type="datetime-local" id="ev-inicio" required /></label>
+          <label>Fin<input type="datetime-local" id="ev-fin" required /></label>
         </div>
+        <label class="check">
+          <input type="checkbox" id="ev-allday" /> Todo el día
+        </label>
+        <div class="campo">
+          <span class="campo-lbl">Color</span>
+          <div class="colores" id="ev-colores"></div>
+        </div>
+        <footer class="modal-pie">
+          <button type="button" class="btn btn-fantasma" data-cerrar>Cancelar</button>
+          <button type="submit" class="btn btn-primario">Guardar</button>
+        </footer>
+      </form>
     </div>
+  </div>
+
+  <!-- ===================== MENÚ CONTEXTUAL DE EVENTO ===================== -->
+  <div id="menu-evento" class="menu-evento oculto" role="menu">
+    <button data-accion="editar" role="menuitem">✏️ Editar</button>
+    <button data-accion="duplicar" role="menuitem">📋 Duplicar</button>
+    <button data-accion="eliminar" role="menuitem" class="peligro">🗑️ Eliminar</button>
+  </div>
+
+  <!-- Notificaciones -->
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <!-- Lógica de la app (en orden de dependencia) -->
+  <script src="{{ url_for('static', filename='js/api.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/calendar.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/todo.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}"></script>
 </body>
 </html>

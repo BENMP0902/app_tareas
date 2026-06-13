@@ -1,3 +1,17 @@
-# Ignorar carpetas de configuración y caché
+# Configuración y caché
 .vscode/
 __pycache__/
+*.pyc
+
+# Entorno virtual
+venv/
+.venv/
+env/
+
+# Base de datos SQLite y carpeta instance de Flask
+instance/
+*.db
+*.sqlite3
+
+# Variables de entorno
+.env

@@ -1,64 +1,123 @@
-#SQL ----> Query
-#El traductor de python a SQL es SQLAlchemy
-from extensions import db_s
+"""Modelos de la base de datos.
 
-#Importar modulo para hashear contraseñas
-from werkzeug.security import generate_password_hash, check_password_hash
-#generete_password_hash('contraseña') ----> Hashea la contraseña
-#check_password_hash('contraseña_hasheada', 'contraseña') ----> Verifica si la contraseña es correcta
+La app funciona hoy con un único usuario local, pero el modelo ya incluye la
+tabla `usuarios` y una clave foránea `user_id` en cada entidad para poder
+escalar a multiusuario sin migraciones de estructura (ver README).
+
+Dos entidades de dominio, separadas a propósito:
+  - Evento: actividad agendada en el calendario (tiene horario y duración).
+  - Tarea:  pendiente del to-do list (tiene estado, no horario).
+"""
+
 from datetime import datetime
 
+from werkzeug.security import generate_password_hash, check_password_hash
 
-#Vamos a crear un modelo 
-# Un modelo es un plano de como se ve la tabla en la base de datos
-class Usuario(db_s.Model):
-    #Nombre de la tabla
-    __tablename__ = 'usuarios'
-    #Columnas de la tabla
-    id = db_s.Column(db_s.Integer, primary_key=True)
-    name = db_s.Column(db_s.String(100), nullable=True)  # 👈 Esto indica que no puede ser NULL
-    email = db_s.Column(db_s.String(100), unique=True, nullable=False)
-    password = db_s.Column(db_s.String(100), nullable=False)
+from extensions import db
 
-    #Metodos
-    #Metodo para cifrar constraseña
-    def hashear_password(self, password_original): 
-        self.password = generate_password_hash(password_original)
 
-    def verificar_password(self, password_plano):
+# Estados válidos para una tarea del to-do list.
+ESTADOS_TAREA = ("pendiente", "en_proceso", "realizada", "cancelada")
+
+# Color por defecto para un evento nuevo (azul).
+COLOR_EVENTO_DEFAULT = "#3b82f6"
+
+
+class Usuario(db.Model):
+    """Dueño de los eventos y tareas.
+
+    Mientras la app es de un solo usuario se usa un registro por defecto
+    (ver methods.get_or_create_default_user).
+    """
+
+    __tablename__ = "usuarios"
+
+    id = db.Column(db.Integer, primary_key=True)
+    name = db.Column(db.String(100), nullable=True)
+    email = db.Column(db.String(120), unique=True, nullable=False)
+    password = db.Column(db.String(255), nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+    def set_password(self, password_plano):
+        """Guarda la contraseña ya hasheada (nunca en texto plano)."""
+        self.password = generate_password_hash(password_plano)
+
+    def check_password(self, password_plano):
         return check_password_hash(self.password, password_plano)
 
     def save(self):
-        #Creamos una conexion a la base de datos para añadir un nuevo usuario
-        db_s.session.add(self)
+        db.session.add(self)
+        db.session.commit()
 
-        #Guardamos los cambios
-        db_s.session.commit()
-        
-    def delete(self):
-        #Creamos una conexion a la base de datos
-        db_s.session.delete(self)
 
-        #Guardamos los cambios
-        db_s.session.commit()
+class Evento(db.Model):
+    """Actividad agendada: se dibuja en el calendario con su horario y duración."""
 
-# Modelo de Task (SQLAlchemy)
-class Task(db_s.Model):
-    __tablename__ = 'tasks'
-    id = db_s.Column(db_s.Integer, primary_key=True)
-    created_at = db_s.Column(db_s.DateTime, default=datetime.now)
-    user_id = db_s.Column(db_s.Integer, db_s.ForeignKey('usuarios.id'), nullable=False)
-    name = db_s.Column(db_s.String(100), nullable=False)
-    description = db_s.Column(db_s.Text, nullable=False)
-    status = db_s.Column(db_s.String(50), default="pendiente")  # "pendiente", "en proceso", "completada"
+    __tablename__ = "eventos"
 
-    # Relación con el usuario
-    usuario = db_s.relationship('Usuario', backref=db_s.backref('tasks', lazy=True))
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("usuarios.id"), nullable=False, index=True
+    )
+    titulo = db.Column(db.String(150), nullable=False)
+    descripcion = db.Column(db.Text, nullable=True)
+    inicio = db.Column(db.DateTime, nullable=False)
+    fin = db.Column(db.DateTime, nullable=False)
+    color = db.Column(db.String(20), default=COLOR_EVENTO_DEFAULT, nullable=False)
+    todo_el_dia = db.Column(db.Boolean, default=False, nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+
+    def to_dict(self):
+        """Devuelve el evento en el formato que consume FullCalendar."""
+        return {
+            "id": self.id,
+            "title": self.titulo,
+            "start": self.inicio.isoformat(),
+            "end": self.fin.isoformat(),
+            "color": self.color,
+            "allDay": self.todo_el_dia,
+            "extendedProps": {"descripcion": self.descripcion or ""},
+        }
 
     def save(self):
-        db_s.session.add(self)
-        db_s.session.commit()
+        db.session.add(self)
+        db.session.commit()
 
     def delete(self):
-        db_s.session.delete(self)
-        db_s.session.commit()
+        db.session.delete(self)
+        db.session.commit()
+
+
+class Tarea(db.Model):
+    """Pendiente del to-do list. Su estado controla el color del cuadro."""
+
+    __tablename__ = "tareas"
+
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(
+        db.Integer, db.ForeignKey("usuarios.id"), nullable=False, index=True
+    )
+    titulo = db.Column(db.String(150), nullable=False)
+    descripcion = db.Column(db.Text, nullable=True)
+    estado = db.Column(db.String(20), default="pendiente", nullable=False)
+    created_at = db.Column(db.DateTime, default=datetime.now)
+    actualizado_at = db.Column(
+        db.DateTime, default=datetime.now, onupdate=datetime.now
+    )
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "titulo": self.titulo,
+            "descripcion": self.descripcion or "",
+            "estado": self.estado,
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+        }
+
+    def save(self):
+        db.session.add(self)
+        db.session.commit()
+
+    def delete(self):
+        db.session.delete(self)
+        db.session.commit()
