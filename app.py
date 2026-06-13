@@ -1,43 +1,48 @@
-#rA2_93#7tK2Meaj
-#cvVElgt1FXxAIgLKrm0y07oWcO1L76
-# Flask es la librería que nos ayudará a crear un servidor para nuestra API
+"""Punto de entrada de la aplicación Flask.
+
+Crea la app, configura la base de datos SQLite local, crea las tablas y el
+usuario por defecto, y registra las rutas.
+
+Ejecutar:
+    python app.py
+La app queda disponible en http://127.0.0.1:5000
+"""
+
+import os
+
 from flask import Flask
-# Importamos la función que se encarga de cargar las rutas
+
+from extensions import db
 from routes import cargar_rutas
-
-from extensions import db_s, jwt
-
-# flask: Librería
-# Flask: módulo (clase)
-
-# Vamos a crear un objeto que contendrá los métodos necesarios para nuestro servidor
-app = Flask(__name__)
-
-#1. Configuración de la base de datos
-app.config['SQLALCHEMY_DATABASE_URI'] = 'postgresql://postgres.atgxanqwsnttopfxzlwm:rA2_93#7tK2Meaj@aws-0-us-west-1.pooler.supabase.com:6543/postgres'
+import methods
 
 
-#2. Desactivar el track modification
-app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+def crear_app():
+    app = Flask(__name__)
 
-#3. Firma para los tokens
-app.config['JWT_SECRET_KEY'] = 'cvVElgt-1FXxAIgLKrm0y07oWcO1L76'  
+    # Base de datos SQLite dentro de la carpeta instance/ (ignorada por git).
+    os.makedirs(app.instance_path, exist_ok=True)
+    db_por_defecto = "sqlite:///" + os.path.join(app.instance_path, "tareas.db")
+    app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get(
+        "DATABASE_URL", db_por_defecto
+    )
+    app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
 
-#Agregamos 3 configuraciones para que app maneje las cookies
-#El acceso estara en las cookies
-app.config['JWT_TOKEN_LOCATION'] = ['cookies']
-app.config['JWT_ACCESS_COOKIE_NAME'] = 'access_token_cookie'
+    db.init_app(app)
+
+    with app.app_context():
+        # Crea las tablas si no existen y asegura el usuario local por defecto.
+        db.create_all()
+        methods.get_or_create_default_user()
+
+    cargar_rutas(app)
+    return app
 
 
-#Proteccion contra ataques desactivada
-app.config['JWT_COOKIE_CSRF_PROTECCION'] = False
+app = crear_app()
 
-db_s.init_app(app)
 
-#Establece conexion entre jwt y la app
-jwt.init_app(app)
-
-#Cargamos las rutas desde el archivo routes.py
-cargar_rutas(app)
-
-app.run(port=8000, debug=True)
+if __name__ == "__main__":
+    puerto = int(os.environ.get("PORT", 5000))
+    debug = os.environ.get("FLASK_DEBUG", "1") == "1"
+    app.run(host="0.0.0.0", port=puerto, debug=debug)

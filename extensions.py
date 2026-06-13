@@ -1,13 +1,11 @@
-#Este archivo evitara las importaciones circulares
+"""Extensiones compartidas.
+
+Se definen aquí (separadas de la app) para evitar importaciones circulares
+entre `app.py`, `models.py`, `methods.py` y `routes.py`.
+"""
 
 from flask_sqlalchemy import SQLAlchemy
 
-#JWT es una clase que a traves de atributos y de metodos
-#controla los procesos para generar JWT y utilizxarlos
-from flask_jwt_extended import JWTManager
-
- #Creamos un objeto de tipo SQLAlquemy que va a controlar toda la base de datos
-db_s = SQLAlchemy()
-
-#Creamos un objeto JWT
-jwt = JWTManager()
+# Objeto central de SQLAlchemy. Se enlaza con la app en app.py mediante
+# db.init_app(app). Todos los modelos heredan de db.Model.
+db = SQLAlchemy()

@@ -1,203 +1,124 @@
-# Este archivo almacena las rutas de nuestra aplicación
+"""Rutas de la aplicación.
 
-from flask import Flask, render_template, request, redirect, url_for, make_response, jsonify
-from methods import crear_cuenta, iniciar_sesion, encontrar_usuario_id, obtener_tareas_usuario, crear_tarea, actualizar_estado_tarea, eliminar_tarea
-from flask_jwt_extended import decode_token, verify_jwt_in_request, get_jwt_identity, get_csrf_token, set_access_cookies
-from models import Usuario, Task
-from flask_wtf.csrf import CSRFProtect
+- `/` sirve la interfaz (una sola página con dos pestañas: Calendario y To-Do).
+- `/api/...` expone una API REST en JSON para eventos y tareas.
 
-# Firma utilizada para firmar y verificar tokens JWT
-firma = 'cvVElgt1FXxAIgLKrm0y07oWcO1L76'
+Las funciones son finas: validan lo mínimo y delegan la lógica en methods.py.
+"""
+
+from flask import render_template, request, jsonify
+
+import methods
+
 
 def cargar_rutas(app):
-    # Ruta principal que verifica si el usuario está autenticado y muestra la página de inicio
-    @app.route('/')
-    def pagina():
-        logged = False  # Variable para controlar si el usuario está autenticado
+    def current_user_id():
+        """Único punto de acoplamiento con la identidad del usuario.
 
+        Hoy devuelve el usuario local por defecto. Para escalar a multiusuario
+        basta con leer aquí la identidad desde un JWT o la sesión.
+        """
+        return methods.get_or_create_default_user().id
+
+    def body():
+        """Cuerpo JSON de la petición (o dict vacío si no hay)."""
+        return request.get_json(silent=True) or {}
+
+    # ----------------------------------------------------------------- #
+    # Interfaz
+    # ----------------------------------------------------------------- #
+    @app.route("/")
+    def index():
+        return render_template("index.html")
+
+    # ----------------------------------------------------------------- #
+    # API: Eventos (calendario)
+    # ----------------------------------------------------------------- #
+    @app.get("/api/eventos")
+    def listar_eventos():
+        desde = request.args.get("desde")
+        hasta = request.args.get("hasta")
+        eventos = methods.listar_eventos(
+            current_user_id(),
+            methods.parse_dt(desde) if desde else None,
+            methods.parse_dt(hasta) if hasta else None,
+        )
+        return jsonify([e.to_dict() for e in eventos])
+
+    @app.post("/api/eventos")
+    def crear_evento():
         try:
-            verify_jwt_in_request()  # Verifica si hay un JWT válido en la cookie
-            logged = True  # Si el JWT es válido, el usuario está autenticado
-        except Exception as e:
-            logged = False  # Si hay una excepción, el usuario no está autenticado
-            print(e)
+            evento = methods.crear_evento(current_user_id(), body())
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+        return jsonify(evento.to_dict()), 201
 
-        # Renderiza la página principal con la variable de estado de autenticación
-        return render_template('index.html', logged=logged)
+    @app.get("/api/eventos/<int:evento_id>")
+    def obtener_evento(evento_id):
+        evento = methods.obtener_evento(current_user_id(), evento_id)
+        if evento is None:
+            return jsonify({"error": "Evento no encontrado"}), 404
+        return jsonify(evento.to_dict())
 
-
-    # Ruta para mostrar la página de inicio de sesión con un mensaje de estado opcional
-    @app.route('/login')
-    def login():
-        resultado = request.args.get('status')  # Obtiene el estado del intento de inicio de sesión
-        return render_template('login.html', estado=resultado)
-    
-
-    # Ruta para mostrar la página de registro con un mensaje de estado opcional
-    @app.route('/signup')
-    def signup():
-        resultado = request.args.get('status')  # Obtiene el estado del intento de registro
-        return render_template('signup.html', estado=resultado)
-    
-
-    # Ruta para procesar los datos del formulario de inicio de sesión
-    @app.route('/manipulacion', methods=['POST'])
-    def manipular_datos():
-        # Obtiene el correo y la contraseña del formulario
-        correo = request.form.get('email')
-        password = request.form.get('password')
-        print(f'Correo: {correo}\nContraseña: {password}')
-
-        # Llama a la función para iniciar sesión y verifica la respuesta
-        respuesta_login = iniciar_sesion(correo, password)
-
-        if respuesta_login['status'] == 'error':
-            # Si hay un error, redirige a la página de inicio de sesión con el estado de error
-            return redirect(url_for('login', status=respuesta_login['status']))
-
-        # Si el inicio de sesión es exitoso, crea una respuesta con un token en la cookie
-        respuesta = make_response(redirect(url_for('pantalla_usuario')))
-        set_access_cookies(respuesta, respuesta_login['token'])
-        respuesta.set_cookie('access_token_cookie', respuesta_login['token'], secure=True, httponly=True, max_age=600)
-        return respuesta
-
-
-    # Ruta para procesar los datos del formulario de creación de cuenta
-    @app.route('/datos_crear_cuenta', methods=['POST'])
-    def obtener_datos_cuenta():
-        # Obtiene los datos del formulario
-        nombre = request.form.get('name')
-        correo = request.form.get('email')
-        password = request.form.get('password')
-        print(f'Nombre: {nombre}\nCorreo: {correo}\nPassword: {password}')
-
-        # Llama a la función para crear una cuenta y verifica la respuesta
-        respuesta_signup = crear_cuenta(nombre, correo, password)
-        print(respuesta_signup)
-
-        if respuesta_signup['status'] == 'error':
-            # Si hay un error, redirige a la página de registro con el estado de error
-            return redirect(url_for('signup', status=respuesta_signup['status']))
-
-        # Si la cuenta se crea correctamente, redirige a la página principal
-        return redirect(url_for('pagina', status=respuesta_signup['status']))
-
-
-    # Ruta para mostrar una página de error
-    @app.route('/error')
-    def pantalla_error():
-        return render_template('error.html')
-    
-
-    @app.route('/usuario')
-    def pantalla_usuario():
+    @app.route("/api/eventos/<int:evento_id>", methods=["PUT", "PATCH"])
+    def actualizar_evento(evento_id):
         try:
-            verify_jwt_in_request()  # Verifica que el token JWT sea válido
-            usuario_actual = get_jwt_identity()  # Obtiene la identidad del usuario desde el token
-            print(f"Usuario autenticado: {usuario_actual}")
-            return render_template('user.html', nombre=usuario_actual)  # Muestra la página de usuario
-        except Exception as e:
-            print(f'Error al verificar JWT: {str(e)}')
-            return redirect(url_for('login'))  # Si hay un error, redirige a la página de inicio de sesión
+            evento = methods.actualizar_evento(current_user_id(), evento_id, body())
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+        if evento is None:
+            return jsonify({"error": "Evento no encontrado"}), 404
+        return jsonify(evento.to_dict())
 
+    @app.delete("/api/eventos/<int:evento_id>")
+    def eliminar_evento(evento_id):
+        if not methods.eliminar_evento(current_user_id(), evento_id):
+            return jsonify({"error": "Evento no encontrado"}), 404
+        return "", 204
 
-    # Ruta para cerrar sesión
-    @app.route('/logout')
-    def cerrar_sesion():
-        respuesta = make_response(redirect(url_for('pagina')))
-        respuesta.set_cookie('access_token_cookie', '')  # Elimina la cookie del token JWT
-        return respuesta
+    @app.post("/api/eventos/<int:evento_id>/duplicar")
+    def duplicar_evento(evento_id):
+        copia = methods.duplicar_evento(current_user_id(), evento_id)
+        if copia is None:
+            return jsonify({"error": "Evento no encontrado"}), 404
+        return jsonify(copia.to_dict()), 201
 
-    # Ruta para obtener información del usuario autenticado
-    @app.route('/user_info')
-    def obtener_info_usuario():
+    # ----------------------------------------------------------------- #
+    # API: Tareas (to-do list)
+    # ----------------------------------------------------------------- #
+    @app.get("/api/tareas")
+    def listar_tareas():
+        estado = request.args.get("estado")
+        tareas = methods.listar_tareas(current_user_id(), estado)
+        return jsonify([t.to_dict() for t in tareas])
+
+    @app.post("/api/tareas")
+    def crear_tarea():
         try:
-            verify_jwt_in_request()  # Verifica si el token JWT es válido
-            user_token = request.cookies.get('access_token_cookie')  # Obtiene el token desde la cookie
-            token_info = decode_token(user_token)  # Decodifica el token para obtener la información del usuario
-            id_usuario = token_info['user_id']
+            tarea = methods.crear_tarea(current_user_id(), body())
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+        return jsonify(tarea.to_dict()), 201
 
-            # Redirige a la página del usuario con el ID obtenido
-            return redirect(url_for('pantalla_usuario', user_id=id_usuario))
-        except Exception as e:
-            print(e)
-            return redirect(url_for('pagina'))  # Si hay un error, redirige a la página principal
-        
-    @app.route('/tasks')
-    def obtener_tareas():
+    @app.get("/api/tareas/<int:tarea_id>")
+    def obtener_tarea(tarea_id):
+        tarea = methods.obtener_tarea(current_user_id(), tarea_id)
+        if tarea is None:
+            return jsonify({"error": "Tarea no encontrada"}), 404
+        return jsonify(tarea.to_dict())
+
+    @app.route("/api/tareas/<int:tarea_id>", methods=["PUT", "PATCH"])
+    def actualizar_tarea(tarea_id):
         try:
-            verify_jwt_in_request()  # Verifica si el token JWT es válido
-            user_token = request.cookies.get('access_token_cookie')  # Obtiene el token desde la cookie
-            token_info = decode_token(user_token)  # Decodifica el token para obtener la información del usuario
-            id_usuario = token_info['user_id']
+            tarea = methods.actualizar_tarea(current_user_id(), tarea_id, body())
+        except ValueError as error:
+            return jsonify({"error": str(error)}), 400
+        if tarea is None:
+            return jsonify({"error": "Tarea no encontrada"}), 404
+        return jsonify(tarea.to_dict())
 
-            # Obtiene las tareas del usuario con el ID obtenido
-            tareas = obtener_tareas_usuario(id_usuario)
-            print(tareas)
-
-            return render_template('tasks.html', tareas=tareas)  # Muestra la página de tareas con las tareas obtenidas
-        except Exception as e:
-            print(e)
-            return redirect(url_for('pagina'))
-
-    @app.route('/actualizar_tarea/<int:tarea_id>', methods=['PUT'])
-    def actualizar_tarea_ruta(tarea_id):
-        try:
-            verify_jwt_in_request()  # Verifica que el usuario esté autenticado
-            data = request.get_json()  # Obtiene los datos enviados en formato JSON
-            nuevo_estado = data.get('nuevo_estado')  # Obtiene el nuevo estado de la tarea
-
-            if not nuevo_estado:
-                return jsonify({'status': 'error', 'error': 'Falta el nuevo estado'}), 400
-
-            # Llama a la función para actualizar el estado de la tarea
-            respuesta = actualizar_estado_tarea(tarea_id, nuevo_estado)
-
-            if respuesta['status'] == 'ok':
-                return jsonify(respuesta), 200
-            else:
-                return jsonify(respuesta), 400
-        except Exception as e:
-            print(e)
-            return jsonify({'status': 'error', 'error': str(e)}), 500
-
-
-    @app.route('/eliminar_tarea/<int:tarea_id>', methods=['DELETE'])
-    def eliminar_tarea_ruta(tarea_id):
-        try:
-            verify_jwt_in_request()  # Verifica que el usuario esté autenticado
-            respuesta = eliminar_tarea(tarea_id)  # Llama a la función para eliminar la tarea
-
-            if respuesta['status'] == 'ok':
-                return jsonify(respuesta), 200
-            else:
-                return jsonify(respuesta), 400
-        except Exception as e:
-            print(e)
-            return jsonify({'status': 'error', 'error': str(e)}), 500
-
-
-    @app.route('/crear_tarea', methods=['POST'])
-    def crear_tarea_ruta():
-        try:
-            verify_jwt_in_request()
-            user_token = request.cookies.get('access_token_cookie')
-            token_info = decode_token(user_token)
-            id_usuario = token_info['user_id']
-
-            data = request.get_json()
-            nombre_tarea = data.get('name')
-            descripcion_tarea = data.get('descripcion')
-
-            if not nombre_tarea or not descripcion_tarea:
-                return jsonify({'status': 'error', 'error': 'Faltan datos'}), 400
-
-            respuesta = crear_tarea(id_usuario, nombre_tarea, descripcion_tarea)
-
-            if respuesta['status'] == 'ok':
-                return jsonify(respuesta), 200
-            else:
-                return jsonify(respuesta), 400
-        except Exception as e:
-            print(e)
-            return jsonify({'status': 'error', 'error': str(e)}), 500
+    @app.delete("/api/tareas/<int:tarea_id>")
+    def eliminar_tarea(tarea_id):
+        if not methods.eliminar_tarea(current_user_id(), tarea_id):
+            return jsonify({"error": "Tarea no encontrada"}), 404
+        return "", 204
